@@ -22,3 +22,7 @@ libsyslog = "^0.1.1"
 pwd = "1"
 # gethostname() on every unix, since macOS has no /proc.
 libc = "0.2"
+
+# macOS: use OpenPAM result codes and flags instead of Linux-PAM ones.
+[patch.crates-io]
+pam-bindings = { path = "vendor/pam-bindings" }

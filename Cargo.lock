@@ -288,8 +288,6 @@ dependencies = [
 [[package]]
 name = "pam-bindings"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "702856d628a09bbdc2b9b2dadd608193ae46ab4b081b6d1fd5baec1251a92057"
 dependencies = [
  "libc",
 ]

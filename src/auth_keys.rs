@@ -104,7 +104,25 @@ fn parse_key_options(options: &str) -> Result<Vec<String>, ErrType> {
 }
 
 fn has_key_option(options: &[String], name: &str) -> bool {
-    options.iter().any(|option| option.trim() == name)
+    options.iter().any(|option| option.trim().eq_ignore_ascii_case(name))
+}
+
+/// Options this module understands and enforces.
+const SUPPORTED_KEY_OPTIONS: &[&str] = &["no-touch-required"];
+
+/// The first option of an entry that this module does not support, if any.
+/// Option names are matched case-insensitively, as sshd does.
+fn unsupported_key_option(options: &[String]) -> Option<String> {
+    options
+        .iter()
+        .map(|option| option.trim())
+        .find(|option| {
+            let name = option.split('=').next().unwrap_or("");
+            !SUPPORTED_KEY_OPTIONS
+                .iter()
+                .any(|supported| supported.eq_ignore_ascii_case(name))
+        })
+        .map(|option| option.to_string())
 }
 
 fn parse_line(line: &str) -> Result<AuthorizedKey, ErrType> {
@@ -122,6 +140,13 @@ fn parse_line(line: &str) -> Result<AuthorizedKey, ErrType> {
     }
     let pubkey = parse_pubkey_fields(rest.trim_start())?;
     let options = parse_key_options(options)?;
+    // Fail closed: an option this module cannot enforce (from=, command=,
+    // expiry-time=, ...) would otherwise be silently dropped, granting the key
+    // more than its entry allows. Skip such entries entirely.
+    if let Some(unsupported) = unsupported_key_option(&options) {
+        warn!("Ignoring authorized_keys entry with unsupported option `{}`", unsupported);
+        return Err(RsshErr::ParsePubkeyErr.into_ptr());
+    }
     Ok(AuthorizedKey {
         pubkey,
         no_touch_required: has_key_option(&options, "no-touch-required"),
@@ -264,9 +289,11 @@ fn test_no_touch_required_option() {
          ,,no-touch-required,, {plain}\n"
     );
     let entries = parse_content_of_authorized_keys(&content).unwrap();
-    assert_eq!(entries.len(), 5);
+    // Entries carrying options other than no-touch-required (command=, empty
+    // option tokens) are rejected: this module cannot enforce them.
+    assert_eq!(entries.len(), 2);
     let no_touch: Vec<bool> = entries.iter().map(|e| e.no_touch_required).collect();
-    assert_eq!(no_touch, vec![false, true, true, false, true]);
+    assert_eq!(no_touch, vec![false, true]);
     // Only the entries without the option require the presence bit.
     assert!(entries[0].requires_user_presence());
     assert!(!entries[1].requires_user_presence());
@@ -287,7 +314,8 @@ fn test_parse_authorized_keys() {
     );
     let path = "/tmp/pam_rssh.test";
     fs::write(path, content).unwrap();
-    assert_eq!(parse_authorized_keys(path).unwrap().len(), 4);
+    // The `some_opt` entry is rejected: unsupported options fail closed.
+    assert_eq!(parse_authorized_keys(path).unwrap().len(), 3);
 
     content = concat!(
         "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBOs1kRdss9EmY9MPMA/e5HC10mtxnkXbU6wSdlIMugAweQc7ckFPvY+y1F86Z2eR4X42Qo/85bMDjlM/2BAJqbYAAAAEc3NoOg== test@n\n",
@@ -348,10 +376,33 @@ fn test_run_authorized_keys_cmd() {
     info!("err message: {}", err);
     assert!(matches!(err.downcast::<RsshErr>().unwrap().as_ref(), RsshErr::GetUidErr));
 
-    ret = run_authorized_keys_cmd("/bin/false", "sb", test_user.as_str());
+    ret = run_authorized_keys_cmd("/usr/bin/false", "sb", test_user.as_str());
     assert!(ret.is_err());
     err = ret.unwrap_err();
     info!("err message: {}", err);
     assert!(matches!(err.downcast::<RsshErr>().unwrap().as_ref(), RsshErr::CmdExitErr(Some(n)) if *n==1));
 
+}
+
+#[test]
+fn test_unsupported_options_fail_closed() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILNwZPJqdxsO6ahniFpVqNbT9ACXHSDpF5XLkrRU9dUV";
+    // Plain key and the supported option are accepted.
+    assert!(parse_line(key).is_ok());
+    assert!(parse_line(&format!("no-touch-required {}", key)).is_ok());
+    assert!(parse_line(&format!("No-Touch-Required {}", key)).unwrap().no_touch_required);
+    // Any option the module cannot enforce rejects the whole entry.
+    for opts in [
+        "from=\"10.0.0.1\"",
+        "command=\"/bin/true\"",
+        "expiry-time=\"20990101\"",
+        "restrict",
+        "no-touch-required,from=\"10.0.0.1\"",
+        "from=\"10.0.0.1\",no-touch-required",
+    ] {
+        assert!(parse_line(&format!("{} {}", opts, key)).is_err(), "accepted: {}", opts);
+    }
+    // A file mixing both keeps only the enforceable entry.
+    let content = format!("from=\"10.0.0.1\" {}\n{}\n", key, key);
+    assert_eq!(parse_content_of_authorized_keys(&content).unwrap().len(), 1);
 }
