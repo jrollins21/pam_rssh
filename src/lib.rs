@@ -8,6 +8,8 @@ mod sign_verify;
 mod ssh_agent_auth;
 mod pam_items;
 mod request;
+#[cfg(test)]
+mod mock_agent_tests;
 
 use log::*;
 use pam::constants::{PamFlag, PamResultCode, PAM_TEXT_INFO};

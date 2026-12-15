@@ -24,6 +24,7 @@ pub enum RsshErr {
     SendPromptErr,
     CmdlineTooLongErr(usize),
     ChallengeErr(String),
+    AgentMsgTooLongErr(usize),
 }
 
 impl RsshErr {
@@ -61,6 +62,7 @@ impl Display for RsshErr {
             RsshErr::SendPromptErr => S!("Failed to send prompt message"),
             RsshErr::CmdlineTooLongErr(len) => format!("Command line is too long to send to the agent ({} bytes)", len),
             RsshErr::ChallengeErr(name) => format!("Unknown challenge `{}`", name),
+            RsshErr::AgentMsgTooLongErr(len) => format!("SSH-Agent message too long ({} bytes)", len),
         };
         f.write_str(&msg)
     }

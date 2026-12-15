@@ -9,6 +9,7 @@ use ssh_agent::proto::{from_bytes, to_bytes, Message};
 use std::io::{Read, Write};
 // use std::mem::size_of;
 use std::net::Shutdown;
+use std::time::Duration;
 
 use super::error::RsshErr;
 
@@ -17,18 +18,34 @@ type ErrType = Box<dyn std::error::Error>;
 pub struct AgentClient<'a> {
     addr: &'a str,
     stream: Option<Stream>,
+    timeout: Duration,
 }
 
 static NET_RETRY_CNT: u32 = 3;
 
+/// Largest agent reply accepted. Real replies are a few KiB; the cap stops a
+/// hostile or broken agent from making sudo allocate gigabytes.
+pub const MAX_AGENT_MSG_LEN: usize = 256 * 1024;
+
+/// How long to wait for the agent. Generous, because a sign request may wait
+/// for the user to approve it (Touch ID, a security-key touch).
+pub const AGENT_TIMEOUT: Duration = Duration::from_secs(60);
+
 impl<'a> AgentClient<'a> {
     pub fn new(addr: &str) -> AgentClient<'_> {
-        AgentClient { addr, stream: None }
+        Self::with_timeout(addr, AGENT_TIMEOUT)
+    }
+
+    pub fn with_timeout(addr: &str, timeout: Duration) -> AgentClient<'_> {
+        AgentClient { addr, stream: None, timeout }
     }
 
     fn read_message(stream: &mut Stream) -> Result<Message, ErrType> {
         let length = stream.read_u32::<BigEndian>()? as usize;
         debug!("read_message len={}", length);
+        if length > MAX_AGENT_MSG_LEN {
+            return Err(RsshErr::AgentMsgTooLongErr(length).into_ptr());
+        }
         let mut buffer: Vec<u8> = vec![0; length as usize];
         stream.read_exact(buffer.as_mut_slice())?;
         trace!("Read {} bytes: {:02X?}", buffer.len(), buffer);
@@ -54,7 +71,10 @@ impl<'a> AgentClient<'a> {
             let _ = s.shutdown(Shutdown::Both);
             self.stream = None;
         }
-        self.stream = Some(Stream::connect(&sockaddr)?);
+        let stream = Stream::connect(&sockaddr)?;
+        stream.set_read_timeout(Some(self.timeout))?;
+        stream.set_write_timeout(Some(self.timeout))?;
+        self.stream = Some(stream);
         info!("Connected to {:?}", sockaddr);
         Ok(())
     }
@@ -72,8 +92,21 @@ impl<'a> AgentClient<'a> {
         let mut ret: Result<Message, ErrType> = Err(RsshErr::RetryLT1Err.into_ptr());
         for _i in 0..retry {
             ret = self.call_agent_once(cmd);
-            if let Ok(val) = ret {
-                return Ok(val);
+            match ret {
+                Ok(val) => return Ok(val),
+                Err(ref e) => {
+                    // The stream may hold half a message now: start afresh.
+                    if let Some(s) = self.stream.take() {
+                        let _ = s.shutdown(Shutdown::Both);
+                    }
+                    // An agent that did not answer in time will not do better
+                    // on a retry; give up instead of tripling the wait.
+                    if let Some(io) = e.downcast_ref::<std::io::Error>() {
+                        if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+                            break;
+                        }
+                    }
+                }
             }
         }
         ret
