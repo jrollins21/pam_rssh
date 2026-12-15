@@ -1,6 +1,6 @@
 #!/bin/sh
 # Remove pam_rssh from sudo and delete its files. Keeps the root-owned pam_reattach.
-# Run on Rhodes:  sudo sh ~/src/pam_rssh/macos/uninstall.sh
+# Run on the target Mac:  sudo sh ~/src/pam_rssh/macos/uninstall.sh
 set -eu
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 cat > /etc/pam.d/sudo_local.tmp <<'EOT'

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Stage 2: make sudo accept the forwarded SSH agent key. Keep a root shell open!
-# Run on Rhodes:  sudo sh ~/src/pam_rssh/macos/enable.sh
+# Run on the target Mac:  sudo sh ~/src/pam_rssh/macos/enable.sh
 set -eu
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 [ -f /usr/local/lib/pam/pam_rssh.so ] || { echo "run install.sh first" >&2; exit 1; }

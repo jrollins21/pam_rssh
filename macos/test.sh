@@ -1,7 +1,7 @@
 #!/bin/sh
 # End-to-end tests through macOS PAM, run as you (no root). Needs install.sh.
 # Run from Carmen with the 1Password agent forwarded:
-#   ssh -o ForwardAgent="~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" rhodes sh src/pam_rssh/macos/test.sh
+#   ssh -o ForwardAgent="~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" <host> sh src/pam_rssh/macos/test.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 T="$HERE/pamtest"
 [ -x "$T" ] || xcrun clang -Wall -O2 -o "$T" "$HERE/pamtest.c" -lpam || exit 1
